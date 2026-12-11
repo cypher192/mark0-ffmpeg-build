@@ -160,6 +160,8 @@ mark0_vpl() {
     echo "--------------------"
     echo ""
     cd $INSTALL_PATH/libvpl-$VPL_VERSION
+    # no MinGW o _MSC_VER não existe (vale 0) e o libvpl redefine wcscpy_s, o que quebra o stralign.h do MinGW novo
+    sedinplace 's/^#if _MSC_VER < 1400/#if defined(_MSC_VER) \&\& _MSC_VER < 1400/' libvpl/src/windows/mfx_dispatcher_defs.h || true
     mkdir -p build_release
     cd build_release
     $CMAKE "$@" -DCMAKE_INSTALL_PREFIX=$INSTALL_PATH -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_BINDIR=bin -DCMAKE_INSTALL_INCLUDEDIR=include -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF -DBUILD_TOOLS=OFF -DBUILD_EXAMPLES=OFF -DINSTALL_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_EXPERIMENTAL=OFF ..
