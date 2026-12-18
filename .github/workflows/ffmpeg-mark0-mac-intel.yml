@@ -1,0 +1,28 @@
+# MARK0: o mesmo que o ffmpeg-mark0.yml, só para o Mac Intel, com uma cópia da ação da bytedeco sem ant e gradle: desde
+# 12/2026 o Homebrew recusa o openjdk (de que os dois dependem) no Mac Intel, e a ação original para antes de compilar.
+name: ffmpeg-mark0-mac-intel
+on:
+  workflow_dispatch:
+  push:
+    branches: [mark0-ffmpeg]
+    paths:
+      - .github/workflows/ffmpeg-mark0-mac-intel.yml
+      - .github/actions/mark0-macosx-intel/**
+env:
+  CI_DEPLOY_NEED_GCC: 1
+  CI_DEPLOY_MODULE: ffmpeg
+  CI_DEPLOY_PLATFORM: ${{ github.job }}
+jobs:
+  macosx-x86_64:
+    runs-on: macos-15-intel
+    strategy:
+      matrix:
+        ext: [-gpl]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mark0-macosx-intel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-macosx-x86_64-gpl
+          path: ~/.m2/repository/org/bytedeco/ffmpeg/*/ffmpeg-*-macosx-x86_64-gpl.jar
+          if-no-files-found: error
