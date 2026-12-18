@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-MARK0: adapta o ffmpeg/cppbuild.sh da bytedeco (javacpp-presets 1.5.14, FFmpeg 8.1.2) para incluir:
+MARK0: adapta o ffmpeg/cppbuild.sh da bytedeco (javacpp-presets 1.5.14, FFmpeg 8.1.2) para compilar o FFmpeg 8.1.4 e incluir:
   - dav1d (BSD-2): decodificador AV1 em software com várias threads (todas as plataformas);
   - AMF (MIT, só cabeçalhos): codificadores da AMD h264_amf/hevc_amf/av1_amf (Windows e Linux x86_64);
   - libvpl (MIT): sucessor do libmfx para o QSV da Intel, inclusive Arc/Xe/Core Ultra (Windows e Linux x86_64).
@@ -10,6 +10,7 @@ Falha (código 1) se algum trecho esperado não for achado, para não gerar uma 
 """
 import sys
 
+FFMPEG_VERSION = "8.1.4"  # correção da mesma série 8.1: a interface pública é a da 8.1.2
 DAV1D_VERSION = "1.5.5"
 VPL_VERSION = "2.17.0"
 AMF_VERSION = "1.5.3"
@@ -30,8 +31,8 @@ def sub(old, new, count=1):
 # O zlib.net só guarda a versão mais nova na raiz (em 12/2026 já era a 1.4); as antigas ficam em /fossils.
 sub("download https://zlib.net/$ZLIB.tar.gz $ZLIB.tar.gz\n",
     "download https://zlib.net/fossils/$ZLIB.tar.gz $ZLIB.tar.gz\n")
-sub("FFMPEG_VERSION=8.1.2\n",
-    "FFMPEG_VERSION=8.1.2\n"
+sub("FFMPEG_VERSION=8.1.2\n",  # a versão da receita 1.5.14 da bytedeco
+    f"FFMPEG_VERSION={FFMPEG_VERSION}\n"
     f"DAV1D_VERSION={DAV1D_VERSION}\nVPL_VERSION={VPL_VERSION}\nAMF_VERSION={AMF_VERSION}\n")
 sub("download https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.bz2 ffmpeg-$FFMPEG_VERSION.tar.bz2\n",
     "download https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.bz2 ffmpeg-$FFMPEG_VERSION.tar.bz2\n"
@@ -178,4 +179,4 @@ for plat, nxt, cross in (("macosx-arm64", "macosx-x86_64", "--cross-file=$INSTAL
     s = s[:a] + sec + s[b:]
 
 open(path, "w", encoding="utf-8", newline="\n").write(s)
-print("aplicar-mark0: receita adaptada (dav1d", DAV1D_VERSION, "· libvpl", VPL_VERSION, "· AMF", AMF_VERSION + ")")
+print("aplicar-mark0: receita adaptada (FFmpeg", FFMPEG_VERSION, "· dav1d", DAV1D_VERSION, "· libvpl", VPL_VERSION, "· AMF", AMF_VERSION + ")")
