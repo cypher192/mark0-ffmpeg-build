@@ -24,7 +24,7 @@ jobs:
           python3 mark0/livre/aplicar-livre.py ffmpeg-8.1.4
           cd ffmpeg-8.1.4
           ./configure --disable-everything --disable-autodetect --enable-videotoolbox --enable-audiotoolbox --disable-x86asm --disable-doc --disable-network \
-            --enable-decoder=h264_vt,hevc_vt,aac_at --enable-demuxer=mov,matroska,mpegts,aac,avi --enable-encoder=rawvideo,pcm_s16le \
+            --enable-decoder=h264_vt,hevc_vt,aac_at --enable-parser=aac --enable-demuxer=mov,matroska,mpegts,aac,avi --enable-encoder=rawvideo,pcm_s16le \
             --enable-muxer=framemd5,pcm_s16le,null --enable-protocol=file,pipe --enable-filter=scale,format,aformat,aresample,null,anull \
             || { tail -40 ffbuild/config.log; exit 1; }
           make -j$(sysctl -n hw.ncpu) ffmpeg 2>&1 | grep -v "^CC\|^AR\|^GEN" 

@@ -1,0 +1,75 @@
+# Castelo de Cobertas, versão livre: compila para os dois Macs só as bibliotecas do FFmpeg, sem os codecs proprietários e com
+# os decodificadores que chamam o macOS, e as confere com as amostras. As JNI são as do JAR da bytedeco (reempacotar.py).
+name: ffmpeg-livre-mac
+on:
+  workflow_dispatch:
+  push:
+    branches: [mark0-ffmpeg-livre]
+    paths: ['.github/workflows/ffmpeg-livre-mac.yml', 'mark0/livre/receita-livre.py']
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, plataforma: macosx-arm64}
+          - {os: macos-15-intel, plataforma: macosx-x86_64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ferramentas
+        run: |
+          set -ex
+          brew install autoconf libtool
+          if ! command -v automake; then
+            curl -fL --retry 5 --retry-all-errors -o automake.tar.xz https://mirrors.kernel.org/gnu/automake/automake-1.17.tar.xz
+            echo "8920c1fc411e13b90bf704ef9db6f29d540e76d232cb3b2c9f4dc4cc599bd990  automake.tar.xz" | shasum -a 256 -c -
+            tar -xJf automake.tar.xz
+            (cd automake-1.17 && ./configure --prefix=/usr/local && make && sudo make install)
+            rm -rf automake-1.17 automake.tar.xz
+          fi
+          # o automake procura as macros do libtool na pasta dele; as do Homebrew ficam em outra
+          echo "ACLOCAL_PATH=$(brew --prefix)/share/aclocal" >> $GITHUB_ENV
+          echo "LIBTOOLIZE=glibtoolize" >> $GITHUB_ENV
+          command -v pipx || brew install pipx
+          pipx install meson
+          pipx ensurepath || true
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          command -v ninja || brew install ninja
+          command -v pkg-config || brew install pkgconf
+          curl -fLO --retry 5 https://github.com/Kitware/CMake/releases/download/v3.31.8/cmake-3.31.8-macos-universal.tar.gz
+          sudo mkdir -p /usr/local/opt
+          sudo tar -xzf cmake-3.31.8-macos-universal.tar.gz -C /usr/local/opt
+          echo /usr/local/opt/cmake-3.31.8-macos-universal/CMake.app/Contents/bin >> $GITHUB_PATH
+          curl -fLO --retry 5 https://sdk.lunarg.com/sdk/download/1.4.313.1/mac/vulkansdk-macos-1.4.313.1.zip
+          unzip -q vulkansdk-macos-1.4.313.1.zip
+          sudo ./vulkansdk-macOS-1.4.313.1.app/Contents/MacOS/vulkansdk-macOS-1.4.313.1 --root ~/VulkanSDK/1.4.313.1 --accept-licenses --default-answer --confirm-command install com.lunarg.vulkan.core com.lunarg.vulkan.usr
+      - name: Compilar
+        run: |
+          clang --version; cmake --version; meson --version; ninja --version; autoconf --version; automake --version; glibtoolize --version
+          export MAKEJ=$(getconf _NPROCESSORS_ONLN)
+          python3 mark0/livre/receita-livre.py ffmpeg/cppbuild.sh
+          bash cppbuild.sh -platform ${{ matrix.plataforma }} -extension -gpl install ffmpeg
+          cd ffmpeg/cppbuild/${{ matrix.plataforma }}-gpl
+          otool -L lib/libavcodec.62.dylib
+          mkdir ~/saida && cp -L lib/lib{avcodec,avdevice,avfilter,avformat,avutil,swresample,swscale}.*.dylib bin/ffmpeg bin/ffprobe ~/saida/
+      # Os programas procuram as bibliotecas na própria pasta (@loader_path), como no JAR.
+      - name: Conferir
+        run: |
+          cd ~/saida
+          ./ffmpeg -hide_banner -version
+          ./ffmpeg -hide_banner -decoders | grep -E "dav1d|h264|hevc|aac|vp8|vp9"
+          python3 "$GITHUB_WORKSPACE/mark0/conferir.py" ./ffmpeg "$GITHUB_WORKSPACE/mark0/amostras" h264-10bits.mp4
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ffmpeg-livre-${{ matrix.plataforma }}
+          path: ~/saida
+          if-no-files-found: error
+      - name: Registros do configure
+        if: failure()
+        run: tail -60 ffmpeg/cppbuild/${{ matrix.plataforma }}-gpl/ffmpeg-8.1.4/ffbuild/config.log || true

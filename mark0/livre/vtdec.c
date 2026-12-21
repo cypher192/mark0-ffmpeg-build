@@ -23,6 +23,7 @@
 #include <CoreMedia/CoreMedia.h>
 #include <VideoToolbox/VideoToolbox.h>
 
+#include "config.h"
 #include "config_components.h"
 #include "libavutil/imgutils.h"
 #include "libavutil/intreadwrite.h"
@@ -289,6 +290,13 @@ static av_cold int vtdec_init(AVCodecContext *avctx)
     for (int i = 0; i < c->split.nb_nals; i++)
         if (is_ps(avctx, c->split.nals[i].type) && (ret = store_ps(avctx, &c->split.nals[i])) < 0)
             return ret;
+#if ARCH_X86
+    // O Mac Intel cria o decodificador e só depois recusa cada quadro; no Apple Silicon funciona.
+    if (avctx->codec_id == AV_CODEC_ID_H264 && c->info.depth > 8) {
+        av_log(avctx, AV_LOG_ERROR, "o decodificador H.264 deste Mac só aceita 8 bits\n");
+        return AVERROR_PATCHWELCOME;
+    }
+#endif
     if (c->info.depth > 8)
         avctx->pix_fmt = AV_PIX_FMT_P010;
     ret = configure(avctx);
