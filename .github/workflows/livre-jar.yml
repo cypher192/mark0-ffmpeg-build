@@ -16,6 +16,8 @@ jobs:
         include:
           - {os: macos-15, plataforma: macosx-arm64, execucao: '50868695148'}
           - {os: macos-15-intel, plataforma: macosx-x86_64, execucao: '50868695148'}
+          # 24.04: o FFmpeg 4.4 do GStreamer do 22.04 trava na amostra de 322x182 em H.265 (os tamanhos comuns passam).
+          - {os: ubuntu-24.04-arm, plataforma: linux-arm64, execucao: '50881445824'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -24,4 +26,6 @@ jobs:
         with: {distribution: temurin, java-version: '21'}
       - run: gh run download ${{ matrix.execucao }} -R $GITHUB_REPOSITORY -n ffmpeg-livre-${{ matrix.plataforma }} -D ~/libs
         env: {GH_TOKEN: '${{ github.token }}'}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav > /dev/null
       - run: bash mark0/jar/conferir-jar.sh ${{ matrix.plataforma }} ~/libs
