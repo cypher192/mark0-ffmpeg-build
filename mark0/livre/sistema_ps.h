@@ -24,6 +24,7 @@
 
 #include "libavutil/mem.h"
 #include "avcodec.h"
+#include "golomb.h"
 #include "h2645_parse.h"
 #include "h264_ps.h"
 #include "hevc/hevc.h"
