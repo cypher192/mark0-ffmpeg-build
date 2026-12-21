@@ -164,6 +164,7 @@ typedef struct GstDecContext {
     void *caps;                         // da última saída, para reler só quando muda
     AVPacket *pkt;
     int have_pkt, draining;
+    int have_pts;                       // algum pacote trouxe tempo; se não, o GStreamer inventa um a partir do zero
     int64_t last_progress;
     char caps_str[8192];
 
@@ -214,7 +215,7 @@ static int open_pipeline(AVCodecContext *avctx)
     void *caps;
 
     c->pipeline = G.gst_parse_launch(video
-        ? "appsrc name=src format=time max-bytes=0 ! decodebin ! videoconvert ! video/x-raw,format=(string){NV12,P010_10LE} ! "
+        ? "appsrc name=src format=time max-bytes=0 ! decodebin ! videoconvert ! video/x-raw,format=(string){I420,I420_10LE} ! "
           "appsink name=sink sync=false max-buffers=4 enable-last-sample=false"
         : "appsrc name=src format=time max-bytes=0 ! decodebin ! audioconvert ! audio/x-raw,format=F32LE,layout=interleaved ! "
           "appsink name=sink sync=false max-buffers=16 enable-last-sample=false", &err);
@@ -355,7 +356,7 @@ static av_cold int gstdec_init(AVCodecContext *avctx)
     if (video) {
         const char *profile = info.valid ? profile_name(avctx->codec_id, &info) : NULL;
         if (profile) {
-            char with_profile[256];
+            char with_profile[sizeof(c->caps_str) + 64];
             snprintf(with_profile, sizeof(with_profile), "%s,profile=(string)%s", c->caps_str, profile);
             if (!have_decoder(with_profile)) {
                 av_log(avctx, AV_LOG_ERROR, "nenhum plugin do GStreamer aceita %s no perfil %s\n",
@@ -363,7 +364,7 @@ static av_cold int gstdec_init(AVCodecContext *avctx)
                 return AVERROR_PATCHWELCOME;
             }
         }
-        avctx->pix_fmt = info.depth > 8 ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
+        avctx->pix_fmt = info.depth > 8 ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P;
         avctx->has_b_frames = FFMAX(avctx->has_b_frames, info.reorder);
         sistema_set_colors(avctx, &info);
     } else
@@ -400,6 +401,7 @@ static int send_packet(AVCodecContext *avctx)
     G.gst_buffer_fill(buf, 0, c->pkt->data, c->pkt->size);
     b->pts = to_gst(avctx, c->pkt->pts);
     b->dts = to_gst(avctx, c->pkt->dts);
+    c->have_pts |= c->pkt->pts != AV_NOPTS_VALUE;
     if (c->pkt->duration > 0)
         b->duration = av_rescale_q(c->pkt->duration, stream_tb(avctx), gst_tb);
     if (c->pkt->pts == AV_NOPTS_VALUE && c->pkt->dts != AV_NOPTS_VALUE)
@@ -453,7 +455,7 @@ static int read_caps(AVCodecContext *avctx, void *caps)
         const char *f = G.gst_structure_get_string(s, "format");
         const char *il = G.gst_structure_get_string(s, "interlace-mode");
         const char *order = G.gst_structure_get_string(s, "field-order");
-        c->pix_fmt = f && !strcmp(f, "P010_10LE") ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
+        c->pix_fmt = f && !strcmp(f, "I420_10LE") ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P;
         c->interlaced = il && !strcmp(il, "interleaved");
         c->tff = !order || strcmp(order, "bottom-field-first");
         if (!G.gst_structure_get_int(s, "width", &c->w) || !G.gst_structure_get_int(s, "height", &c->h) ||
@@ -480,11 +482,13 @@ static int copy_video(AVCodecContext *avctx, AVFrame *frame, const GstMapInfo *m
 {
     GstDecContext *c = avctx->priv_data;
     // Sem outra combinação, o GStreamer usa linhas de múltiplos de 4 bytes e altura par.
-    int stride = FFALIGN(c->w * (c->pix_fmt == AV_PIX_FMT_P010 ? 2 : 1), 4), rows = FFALIGN(c->h, 2), ret;
-    uint8_t *src[4] = { map->data, map->data + (size_t)stride * rows };
-    int linesize[4] = { stride, stride };
+    int bps = c->pix_fmt == AV_PIX_FMT_YUV420P10LE ? 2 : 1, rows = FFALIGN(c->h, 2), ret;
+    int stride = FFALIGN(c->w * bps, 4), cstride = FFALIGN((c->w + 1) / 2 * bps, 4);
+    size_t luma = (size_t)stride * rows, chroma = (size_t)cstride * (rows / 2);
+    uint8_t *src[4] = { map->data, map->data + luma, map->data + luma + chroma };
+    int linesize[4] = { stride, cstride, cstride };
 
-    if (map->size < (size_t)stride * rows * 3 / 2) {
+    if (map->size < luma + 2 * chroma) {
         av_log(avctx, AV_LOG_ERROR, "quadro do GStreamer menor que o anunciado\n");
         return AVERROR_EXTERNAL;
     }
@@ -543,7 +547,7 @@ static int receive_output(AVCodecContext *avctx, AVFrame *frame, uint64_t wait)
     if (c->nb_pending) {
         frame->pts = c->pending[0];
         memmove(c->pending, c->pending + 1, --c->nb_pending * sizeof(*c->pending));
-    } else if (pts != GST_CLOCK_TIME_NONE)
+    } else if (c->have_pts && pts != GST_CLOCK_TIME_NONE)
         frame->pts = av_rescale_q((int64_t)pts - PTS_OFFSET, gst_tb, stream_tb(avctx));
 end:
     G.gst_mini_object_unref(sample);
@@ -603,7 +607,7 @@ static av_cold void gstdec_flush(AVCodecContext *avctx)
     // Refeito no próximo pacote: serve também para depois do fim do fluxo.
     close_pipeline(c);
     av_packet_unref(c->pkt);
-    c->have_pkt = c->draining = c->nb_pending = 0;
+    c->have_pkt = c->have_pts = c->draining = c->nb_pending = 0;
 }
 
 #define GST_DECODER(TYPE, NAME, ID, BSFS, CAPS)                                 \

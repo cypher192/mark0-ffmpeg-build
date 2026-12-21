@@ -1,0 +1,27 @@
+# Castelo de Cobertas, versão livre: Linux arm64 (o x86_64 é compilado no notebook, com o mesmo roteiro).
+name: ffmpeg-livre-linux-arm64
+on:
+  workflow_dispatch:
+  push:
+    branches: [mark0-ffmpeg-livre]
+    paths: ['.github/workflows/ffmpeg-livre-linux-arm64.yml', 'mark0/livre/compilar-linux.sh']
+jobs:
+  linux-arm64:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar
+        run: sudo bash mark0/livre/compilar-linux.sh $HOME/saida
+      - name: Conferir
+        run: |
+          sudo apt-get install -y -qq gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav > /dev/null
+          cd ~/saida
+          ./ffmpeg -hide_banner -decoders | grep -E "dav1d|h264|hevc|aac|vp8|vp9"
+          python3 "$GITHUB_WORKSPACE/mark0/conferir.py" ./ffmpeg "$GITHUB_WORKSPACE/mark0/amostras"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ffmpeg-livre-linux-arm64
+          path: ~/saida
+          if-no-files-found: error
