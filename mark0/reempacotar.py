@@ -14,6 +14,7 @@ Uso: python3 reempacotar.py <jar da bytedeco> <pasta com as bibliotecas novas> <
   Se faltar alguma biblioteca nova, nada é gravado (código 2).
 """
 import os
+import re
 import sys
 import zipfile
 
@@ -26,7 +27,18 @@ def eh_ffmpeg(base: str) -> bool:
     b = base[3:] if base.startswith("lib") else base
     return any(b == n or b.startswith(n + "-") or b.startswith(n + ".") for n in nomes_ffmpeg) and not base.startswith("libjni")
 
+def nome_proprio(data: bytes) -> bytes:
+    """
+    Versão livre no Linux: dá às bibliotecas do FFmpeg um nome interno próprio (libavcodec.so.62 → libcccodec.so.62). O
+    GStreamer do sistema decodifica com o FFmpeg do sistema, no mesmo processo; se os dois tivessem o mesmo nome interno, o
+    carregador do Linux daria a ele o nosso, que não tem H.264. Os arquivos continuam com o mesmo nome. Mesmo tamanho, então
+    basta trocar o texto; vale para as bibliotecas e para as JNI que dependem delas.
+    """
+    data = re.sub(rb"(?<![\w/.-])libav(codec|device|filter|format|util)(\.so\.\d+)(?=\0)", rb"libcc\1\2", data)
+    return re.sub(rb"(?<![\w/.-])libsw(resample|scale)(\.so\.\d+)(?=\0)", rb"libcs\1\2", data)
+
 trocados, mantidos = [], []
+renomeados = 0
 pasta_plataforma = None
 usados = set()
 with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zout:
@@ -50,6 +62,10 @@ with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP
                     data = open(caminho, "rb").read()
                     trocados.append(base)
                     usados.add(caminho)
+        if "livre" in mark and data[:4] == b"\x7fELF" and base not in ("ffmpeg", "ffprobe"):
+            novo_nome = nome_proprio(data)
+            renomeados += novo_nome != data
+            data = novo_nome
         zi = zipfile.ZipInfo(info.filename, date_time=info.date_time)
         zi.external_attr = info.external_attr
         zi.compress_type = zipfile.ZIP_DEFLATED
@@ -61,6 +77,8 @@ with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP
             zout.writestr(f"{pasta_plataforma}/{nome}", open(caminho, "rb").read())
             trocados.append(nome + " (novo)")
     zout.writestr(f"{pasta_plataforma}/mark0-ffmpeg-build.txt", mark + "\n")
+if renomeados:
+    print("com nome interno próprio:", renomeados, "arquivos")
 print("trocados:", ", ".join(trocados))
 if mantidos:
     os.remove(out + ".tmp")

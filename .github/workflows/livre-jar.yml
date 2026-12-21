@@ -1,0 +1,27 @@
+# Versão livre: monta o JAR com as bibliotecas já compiladas e o abre pelo Java em cada sistema.
+name: livre-jar
+on:
+  workflow_dispatch:
+  push:
+    branches: [mark0-ffmpeg-livre]
+    paths: ['mark0/jar/**', '.github/workflows/livre-jar.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  jar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, plataforma: macosx-arm64, execucao: '50868695148'}
+          - {os: macos-15-intel, plataforma: macosx-x86_64, execucao: '50868695148'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21'}
+      - run: gh run download ${{ matrix.execucao }} -R $GITHUB_REPOSITORY -n ffmpeg-livre-${{ matrix.plataforma }} -D ~/libs
+        env: {GH_TOKEN: '${{ github.token }}'}
+      - run: bash mark0/jar/conferir-jar.sh ${{ matrix.plataforma }} ~/libs
