@@ -1,0 +1,25 @@
+name: livre-arm64-sonda
+on:
+  workflow_dispatch:
+  push:
+    branches: [mark0-ffmpeg-livre]
+    paths: ['.github/workflows/livre-arm64-sonda.yml']
+permissions: {actions: read, contents: read}
+jobs:
+  sonda:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh run download 50881445824 -R $GITHUB_REPOSITORY -n ffmpeg-livre-linux-arm64 -D ~/libs && chmod +x ~/libs/ff*
+        env: {GH_TOKEN: '${{ github.token }}'}
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav gstreamer1.0-tools ffmpeg gdb > /dev/null
+          A=$PWD/mark0/amostras; cd ~/libs; nproc
+          echo "== ffmpeg do Ubuntu"; timeout 30 ffmpeg -v error -i $A/hevc.mp4 -f framemd5 - | tail -1
+          echo "== gst-launch"; timeout 30 gst-launch-1.0 -q filesrc location=$A/hevc.mp4 ! qtdemux ! h265parse ! avdec_h265 ! fakesink; echo saída $?
+          echo "== nosso"; export LD_LIBRARY_PATH=$PWD
+          for i in 1 2 3; do timeout 20 ./ffmpeg -nostdin -v error -i $A/hevc.mp4 -f framemd5 - | grep -vc '^#'; done
+          GST_DEBUG=2,appsrc:5,appsink:4,libav:5,h265parse:4 ./ffmpeg -nostdin -v error -i $A/hevc.mp4 -f null - 2> /tmp/l & sleep 12
+          sudo gdb -p $(pgrep -x ffmpeg) -batch -ex "thread apply all bt 14" 2>/dev/null | grep -E "^Thread|^#" | cut -c1-200
+          sed 's/\x1b\[[0-9;]*m//g' /tmp/l | tail -60 | cut -c1-260; pkill -x ffmpeg || true
