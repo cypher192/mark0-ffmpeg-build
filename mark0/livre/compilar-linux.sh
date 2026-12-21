@@ -13,7 +13,7 @@ apt-get install -y -qq build-essential pkgconf git file wget curl zstd unzip tar
     make ninja-build libtool bison flex perl nasm ragel gperf python3 python3-pip libssl-dev zlib1g-dev libbz2-dev libva-dev libdrm-dev \
     libasound2-dev libxcb1-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-glx0-dev libpulse-dev libudev-dev libfontconfig-dev > /tmp/apt-livre.log 2>&1 \
     || { tail -20 /tmp/apt-livre.log; exit 1; }
-python3 -m pip install -q "cmake==3.31.8" meson
+python3 -m pip install -q "cmake>=3.31,<4" meson
 hash -r
 cd "$aqui"
 mkdir -p ferramentas && cd ferramentas
