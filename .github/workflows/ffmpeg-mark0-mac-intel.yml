@@ -31,7 +31,11 @@ jobs:
           # o automake procura as macros do libtool na pasta dele; as do Homebrew ficam em outra
           echo "ACLOCAL_PATH=$(brew --prefix)/share/aclocal" >> $GITHUB_ENV
           echo "LIBTOOLIZE=glibtoolize" >> $GITHUB_ENV
+          command -v pipx || brew install pipx
           pipx install meson
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          command -v ninja || brew install ninja
+          command -v pkg-config || brew install pkgconf
           curl -fLO --retry 5 https://github.com/Kitware/CMake/releases/download/v3.31.8/cmake-3.31.8-macos-universal.tar.gz
           sudo mkdir -p /usr/local/opt
           sudo tar -xzf cmake-3.31.8-macos-universal.tar.gz -C /usr/local/opt
@@ -45,11 +49,16 @@ jobs:
           export MAKEJ=$(getconf _NPROCESSORS_ONLN)
           bash cppbuild.sh -platform macosx-x86_64 -extension -gpl install ffmpeg
           cd ffmpeg/cppbuild/macosx-x86_64-gpl
-          bin/ffmpeg -hide_banner -version
-          bin/ffmpeg -hide_banner -decoders | grep dav1d
           otool -L lib/libavcodec.62.dylib
           mkdir ~/saida && cp -L lib/lib{avcodec,avdevice,avfilter,avformat,avutil,swresample,swscale}.*.dylib bin/ffmpeg bin/ffprobe ~/saida/
+      # Os programas procuram as bibliotecas na própria pasta (@loader_path), como no JAR.
+      - name: Conferir
+        run: |
+          cd ~/saida
+          ./ffmpeg -hide_banner -version
+          ./ffmpeg -hide_banner -decoders | grep -E "dav1d|vp9|hevc"
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: ffmpeg-macosx-x86_64-libs
           path: ~/saida
