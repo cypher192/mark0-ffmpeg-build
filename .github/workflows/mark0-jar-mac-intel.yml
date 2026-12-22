@@ -1,0 +1,28 @@
+# MARK0: monta o JAR do Mac Intel com as bibliotecas de ffmpeg-mark0-mac-intel e o abre pelo Java num Mac Intel.
+name: mark0-jar-mac-intel
+on:
+  workflow_dispatch:
+  push:
+    branches: [mark0-ffmpeg]
+    paths: ['mark0/jar/**', '.github/workflows/mark0-jar-mac-intel.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  jar:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21'}
+      - run: gh run download 51190368047 -R $GITHUB_REPOSITORY -n ffmpeg-macosx-x86_64-libs -D ~/libs
+        env: {GH_TOKEN: '${{ github.token }}'}
+      - name: Montar e abrir
+        run: |
+          set -eu
+          p=macosx-x86_64; M=https://repo1.maven.org/maven2/org/bytedeco; mkdir -p t; cd t
+          for j in javacpp/1.5.14/javacpp-1.5.14.jar javacpp/1.5.14/javacpp-1.5.14-$p.jar javacv/1.5.14/javacv-1.5.14.jar ffmpeg/8.1.2-1.5.14/ffmpeg-8.1.2-1.5.14.jar ffmpeg/8.1.2-1.5.14/ffmpeg-8.1.2-1.5.14-$p-gpl.jar; do curl -fsSLO --retry 5 $M/$j; done
+          python3 ../mark0/reempacotar.py ffmpeg-8.1.2-1.5.14-$p-gpl.jar ~/libs mark0.jar mark0.2
+          java -Dorg.bytedeco.javacpp.cachedir="$PWD/cache" -cp "javacpp-1.5.14.jar:javacpp-1.5.14-$p.jar:javacv-1.5.14.jar:ffmpeg-8.1.2-1.5.14.jar:mark0.jar" ../mark0/jar/ConfereJar.java
+          shasum -a 256 mark0.jar
