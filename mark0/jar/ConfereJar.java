@@ -11,6 +11,9 @@ public class ConfereJar {
         for (Class<?> c : new Class<?>[]{avutil.class, swresample.class, avcodec.class, avformat.class, swscale.class, avfilter.class, avdevice.class}) Loader.load(c);
         System.out.println("FFmpeg " + avutil.av_version_info().getString() + " em " + Loader.getPlatform() + ", " + System.getProperty("java.version"));
         int ruins = 0;
+        String licenca = avcodec.avcodec_license().getString();
+        System.out.println("licença: " + licenca);
+        if ("lgpl".equals(System.getProperty("mark0.licenca")) && !licenca.startsWith("LGPL")) { System.out.println("FALHA: não é LGPL"); ruins++; }
         for (String n : new String[]{"h264", "hevc", "aac", "eac3", "dca", "prores"}) {
             AVCodec c = avcodec.avcodec_find_decoder_by_name(n);
             if (c != null && !c.isNull()) { System.out.println("FALHA: veio o decodificador proprietário " + n); ruins++; }

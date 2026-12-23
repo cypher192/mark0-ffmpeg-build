@@ -2,9 +2,9 @@
 # Castelo de Cobertas, versão livre: compila só as bibliotecas do FFmpeg para o Linux (x86_64 ou arm64, a da máquina), sem os
 # codecs proprietários e com os decodificadores que chamam o GStreamer. As JNI são as do JAR da bytedeco (reempacotar.py).
 # Rodar como root num Ubuntu 22.04 (WSL ou GitHub), dentro de uma cópia do fork mark0-ffmpeg-build.
-# Uso: bash mark0/livre/compilar-linux.sh <pasta de saída>
+# Uso: bash mark0/livre/compilar-linux.sh <pasta de saída> [--lgpl]   (--lgpl: sem --enable-gpl)
 set -eu
-saida=$1
+saida=$1; lgpl=${2:-}
 aqui=$(cd "$(dirname "$0")/../.." && pwd)
 case $(uname -m) in x86_64) plataforma=linux-x86_64;; aarch64) plataforma=linux-arm64;; *) echo "arquitetura não prevista"; exit 1;; esac
 export DEBIAN_FRONTEND=noninteractive
@@ -32,11 +32,12 @@ if [ $plataforma = linux-arm64 ]; then
 fi
 cd "$aqui"
 git checkout -q -- ffmpeg/cppbuild.sh
-python3 mark0/livre/receita-livre.py ffmpeg/cppbuild.sh
+python3 mark0/livre/receita-livre.py ffmpeg/cppbuild.sh $lgpl
 export MAKEJ=${MAKEJ:-$(nproc)}
 bash cppbuild.sh -platform $plataforma -extension -gpl install ffmpeg
 cd ffmpeg/cppbuild/$plataforma-gpl
 mkdir -p "$saida"
 cp -L lib/lib{avcodec,avdevice,avfilter,avformat,avutil,swresample,swscale}.so.[0-9]* bin/ffmpeg bin/ffprobe "$saida"/
 if readelf -d "$saida"/libavdevice.so.62 | grep -E "libxcb-(shape|xfixes)"; then echo "libavdevice com dependência nova"; exit 1; fi
+if [ "$lgpl" = --lgpl ]; then "$saida"/ffmpeg -hide_banner -L | head -1 | grep -q "Lesser General Public License" || { echo "não saiu LGPL"; exit 1; }; fi
 echo COMPILOU $plataforma

@@ -36,6 +36,7 @@
 #include "codec_internal.h"
 #include "decode.h"
 #include "internal.h"
+#include "sistema_ps.h"
 
 #define TICKS_PER_S 10000000            // unidade de tempo do Media Foundation: 100 ns
 #define MAX_PENDING 64
@@ -64,6 +65,7 @@ typedef struct MFDecContext {
     // Arquivos sem tempo de exibição (AVI): os tempos de decodificação, que saem em ordem crescente.
     int64_t pending[MAX_PENDING];
     int nb_pending;
+    int64_t last_in, last_out;          // som: tempo do último pacote entregue e do último bloco que saiu
 } MFDecContext;
 
 static av_cold int mfdec_close(AVCodecContext *avctx)
@@ -361,12 +363,42 @@ static void start_stream(MFDecContext *c)
     IMFTransform_ProcessMessage(c->mft, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
 }
 
+// Quantos quadros o fluxo reordena (quadros B), lido do SPS. O decodificador do Windows não informa, e sem isso o leitor de
+// arquivos do FFmpeg calcula tempos de decodificação errados para quem copia os pacotes (transmissão do arquivo original).
+static av_cold void read_reorder(AVCodecContext *avctx)
+{
+    // Depois do filtro (*_mp4toannexb), que põe os parâmetros do MP4 e do MKV na forma do fluxo.
+    AVCodecParameters *par = avctx->internal->bsf ? avctx->internal->bsf->par_out : NULL;
+    int h264 = avctx->codec_id == AV_CODEC_ID_H264;
+    H2645Packet pkt = { 0 };
+    HEVCParamSets vps = { 0 };
+    SistemaPS info = { 0 };
+
+    if (!par || !par->extradata_size)
+        return;
+    if (ff_h2645_packet_split(&pkt, par->extradata, par->extradata_size, avctx, 0, avctx->codec_id, 0) >= 0)
+        for (int i = 0; i < pkt.nb_nals && !info.valid; i++) {
+            H2645NAL *n = &pkt.nals[i];
+            if (n->nuh_layer_id > 0)
+                continue;
+            if (!h264 && n->type == HEVC_NAL_VPS)
+                ff_hevc_decode_nal_vps(&n->gb, avctx, &vps);
+            else if (n->type == (h264 ? H264_NAL_SPS : HEVC_NAL_SPS))
+                sistema_parse_sps(avctx, n, &vps, &info);
+        }
+    ff_h2645_packet_uninit(&pkt);
+    ff_hevc_ps_uninit(&vps);
+    if (info.valid)
+        avctx->has_b_frames = FFMAX(avctx->has_b_frames, info.reorder);
+}
+
 static av_cold int mfdec_init(AVCodecContext *avctx)
 {
     MFDecContext *c = avctx->priv_data;
     HRESULT hr;
     int ret;
 
+    c->last_in = c->last_out = AV_NOPTS_VALUE;
     c->pkt = av_packet_alloc();
     if (!c->pkt)
         return AVERROR(ENOMEM);
@@ -387,6 +419,7 @@ static av_cold int mfdec_init(AVCodecContext *avctx)
         int main10 = avctx->codec_id == AV_CODEC_ID_HEVC &&
                      (avctx->profile == 2 || (e && avctx->extradata_size >= 23 && e[0] == 1 && (e[1] & 0x1F) == 2));
         avctx->pix_fmt = main10 ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
+        read_reorder(avctx);
     }
     ret = set_output_type(avctx);
     if (ret < 0 && ret != AVERROR(EAGAIN))
@@ -465,6 +498,8 @@ static int send_packet(AVCodecContext *avctx)
     IMFSample_Release(s);
     if (hr == MF_E_NOTACCEPTING)
         return AVERROR(EAGAIN);
+    if (SUCCEEDED(hr) && c->pkt->pts != AV_NOPTS_VALUE)
+        c->last_in = c->pkt->pts;
     if (SUCCEEDED(hr) && c->pkt->pts == AV_NOPTS_VALUE && c->pkt->dts != AV_NOPTS_VALUE)
         push_dts(c, c->pkt->dts);
     av_packet_unref(c->pkt);
@@ -578,6 +613,13 @@ static int receive_output(AVCodecContext *avctx, AVFrame *frame)
                 memmove(c->pending, c->pending + 1, --c->nb_pending * sizeof(*c->pending));
             } else if (SUCCEEDED(IMFSample_GetSampleTime(s, &t)))
                 frame->pts = av_rescale_q(t, mf_tb, stream_tb(avctx));
+            // O tempo do último bloco de som é estimado pelo Windows (anterior + duração). Quem abre o decodificador sem dizer
+            // a base de tempo (pkt_timebase) recebia a duração em outra unidade: 21 s à frente. Vale o tempo do pacote.
+            if (avctx->codec_type == AVMEDIA_TYPE_AUDIO && frame->pts != AV_NOPTS_VALUE) {
+                if (c->last_in != AV_NOPTS_VALUE && c->last_out != AV_NOPTS_VALUE && frame->pts > c->last_in && c->last_in > c->last_out)
+                    frame->pts = c->last_in;
+                c->last_out = frame->pts;
+            }
             if (avctx->codec_type == AVMEDIA_TYPE_VIDEO && SUCCEEDED(IMFSample_GetUINT32(s, &MFSampleExtension_Interlaced, &v)) && v) {
                 frame->flags |= AV_FRAME_FLAG_INTERLACED;
                 if (FAILED(IMFSample_GetUINT32(s, &MFSampleExtension_BottomFieldFirst, &v)) || !v)
@@ -590,6 +632,31 @@ static int receive_output(AVCodecContext *avctx, AVFrame *frame)
         return ret;
     }
     return AVERROR(EAGAIN);
+}
+
+// skip_frame: quadro que nenhum outro usa como referência. O decodificador do Windows não tem esse modo, então o pacote nem
+// é entregue a ele. O pacote já vem na forma do fluxo (código de início antes de cada parte).
+static int skippable(const AVCodecContext *avctx, const AVPacket *pkt)
+{
+    if (avctx->skip_frame < AVDISCARD_NONREF || avctx->codec_type != AVMEDIA_TYPE_VIDEO)
+        return 0;
+    for (int i = 0; i + 3 < pkt->size; i++) {
+        int b, type;
+        if (pkt->data[i] || pkt->data[i + 1] || pkt->data[i + 2] != 1)
+            continue;
+        b = pkt->data[i + 3];
+        if (avctx->codec_id == AV_CODEC_ID_H264) {
+            type = b & 31;
+            if (type >= 1 && type <= 5)
+                return !(b >> 5 & 3);
+        } else {
+            type = b >> 1 & 63;
+            if (type < 32)
+                return type <= 14 && !(type & 1);
+        }
+        i += 3;
+    }
+    return 0;
 }
 
 static int mfdec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
@@ -615,7 +682,7 @@ static int mfdec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
             }
             if (ret < 0)
                 return ret;
-            if (!c->pkt->size) {
+            if (!c->pkt->size || skippable(avctx, c->pkt)) {
                 av_packet_unref(c->pkt);
                 continue;
             }
@@ -640,6 +707,7 @@ static av_cold void mfdec_flush(AVCodecContext *avctx)
     MFDecContext *c = avctx->priv_data;
     av_packet_unref(c->pkt);
     c->have_pkt = c->draining = c->nb_pending = 0;
+    c->last_in = c->last_out = AV_NOPTS_VALUE;
     if (!c->configured)
         return;
     IMFTransform_ProcessMessage(c->mft, MFT_MESSAGE_COMMAND_FLUSH, 0);

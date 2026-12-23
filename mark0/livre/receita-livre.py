@@ -3,19 +3,24 @@
 Castelo de Cobertas, versão livre: adapta o cppbuild.sh do FFmpeg (macOS e Linux) para compilar sem os codecs proprietários
 e com os decodificadores que só chamam o sistema. No Windows a compilação é a do compilar-windows.sh.
 
-Uso: python3 receita-livre.py <presets>/ffmpeg/cppbuild.sh      (altera o arquivo; falha se a receita tiver mudado)
+Uso: python3 receita-livre.py <presets>/ffmpeg/cppbuild.sh [--lgpl]      (altera o arquivo; falha se a receita tiver mudado)
+--lgpl: sem --enable-gpl. O FFmpeg fica LGPL 3 ou posterior (--enable-version3 continua, pelo opencore-amr e vo-amrwbenc).
 """
 import os
 import re
 import sys
 
 p = sys.argv[1]
+lgpl = "--lgpl" in sys.argv[2:]
 aqui = os.path.dirname(os.path.abspath(__file__))
 s = open(p, encoding="utf-8", newline="").read()
 
 for f in ("--enable-libopenh264", "--enable-libx264", "--enable-libx265", "--enable-hwaccel=h264_vulkan", "--enable-hwaccel=hevc_vulkan"):
     assert " " + f in s, f
     s = s.replace(" " + f, "")
+if lgpl:
+    assert s.count(" --enable-gpl") == 1
+    s = s.replace(" --enable-gpl", "")
 
 blocos = re.split(r"(?m)^(    [a-z0-9_-]+\)\n)", s)     # um pedaço por plataforma
 feitos = []
@@ -34,4 +39,4 @@ for i in range(1, len(blocos), 2):
     feitos.append(nome)
 assert len(feitos) == 4, feitos
 open(p, "w", encoding="utf-8", newline="").write("".join(blocos))
-print("receita livre em:", ", ".join(feitos))
+print("receita livre" + (" LGPL" if lgpl else "") + " em:", ", ".join(feitos))

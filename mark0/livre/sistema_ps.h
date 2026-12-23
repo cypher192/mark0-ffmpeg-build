@@ -1,6 +1,6 @@
 /*
- * Leitura dos parâmetros (SPS) de H.264 e H.265 para os decodificadores que só chamam o sistema operacional (vtdec.c e
- * gstdec.c), na versão livre do Castelo de Cobertas. Só lê cabeçalhos: nada aqui decodifica imagem.
+ * Leitura dos parâmetros (SPS) de H.264 e H.265 para os decodificadores que só chamam o sistema operacional (mfdec.c,
+ * vtdec.c e gstdec.c), na versão livre do Castelo de Cobertas. Só lê cabeçalhos: nada aqui decodifica imagem.
  *
  * This file is meant to be built as part of FFmpeg.
  *

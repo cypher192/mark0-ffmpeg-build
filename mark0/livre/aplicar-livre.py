@@ -65,7 +65,8 @@ for n in ("aac", "h264", "hevc"):
     mk = re.search(rf"^OBJS-\$\(CONFIG_{U}_MF_ENCODER\).*\n", open(os.path.join(src, "libavcodec/Makefile")).read(), re.M).group(0)
     troca("libavcodec/Makefile", mk, mk + f"OBJS-$(CONFIG_{U}_MF_DECODER)         += mfdec.o mf_utils.o\n")
     d = f'\n{n}_mf_encoder_deps="mediafoundation"\n'
-    sel = "aac_parser" if n == "aac" else f"{n}_mp4toannexb_bsf {n}_parser"
+    # O mfdec.c lê SPS de H.264 e de H.265 no mesmo arquivo, então precisa dos dois leitores mesmo quando só há AAC.
+    sel = "aac_parser h264_parser hevc_parser" if n == "aac" else f"{n}_mp4toannexb_bsf h264_parser hevc_parser"
     troca("configure", d, d + f'{n}_mf_decoder_deps="mediafoundation"\n{n}_mf_decoder_select="{sel}"\n')
 
 # macOS e Linux: depois do último decodificador de cada formato na lista, com as dependências de cada um.

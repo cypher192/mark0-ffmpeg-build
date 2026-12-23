@@ -1,0 +1,106 @@
+# Castelo de Cobertas, versão livre sem --enable-gpl (FFmpeg LGPL 3 ou posterior): os dois Macs e o Linux arm64, cada um
+# conferido com as amostras e depois aberto pelo Java no JAR. O Windows e o Linux x86_64 são compilados no notebook.
+name: ffmpeg-livre-lgpl
+on:
+  workflow_dispatch:
+  push:
+    branches: [mark0-ffmpeg-livre]
+    paths: ['.github/workflows/ffmpeg-livre-lgpl.yml']
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, plataforma: macosx-arm64}
+          - {os: macos-15-intel, plataforma: macosx-x86_64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ferramentas
+        run: |
+          set -ex
+          brew install autoconf libtool
+          if ! command -v automake; then
+            curl -fL --retry 5 --retry-all-errors -o automake.tar.xz https://mirrors.kernel.org/gnu/automake/automake-1.17.tar.xz
+            echo "8920c1fc411e13b90bf704ef9db6f29d540e76d232cb3b2c9f4dc4cc599bd990  automake.tar.xz" | shasum -a 256 -c -
+            tar -xJf automake.tar.xz
+            (cd automake-1.17 && ./configure --prefix=/usr/local && make && sudo make install)
+            rm -rf automake-1.17 automake.tar.xz
+          fi
+          echo "ACLOCAL_PATH=$(brew --prefix)/share/aclocal" >> $GITHUB_ENV
+          echo "LIBTOOLIZE=glibtoolize" >> $GITHUB_ENV
+          command -v pipx || brew install pipx
+          pipx install meson
+          pipx ensurepath || true
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          command -v ninja || brew install ninja
+          command -v pkg-config || brew install pkgconf
+          curl -fLO --retry 5 https://github.com/Kitware/CMake/releases/download/v3.31.8/cmake-3.31.8-macos-universal.tar.gz
+          sudo mkdir -p /usr/local/opt
+          sudo tar -xzf cmake-3.31.8-macos-universal.tar.gz -C /usr/local/opt
+          echo /usr/local/opt/cmake-3.31.8-macos-universal/CMake.app/Contents/bin >> $GITHUB_PATH
+          curl -fLO --retry 5 https://sdk.lunarg.com/sdk/download/1.4.313.1/mac/vulkansdk-macos-1.4.313.1.zip
+          unzip -q vulkansdk-macos-1.4.313.1.zip
+          sudo ./vulkansdk-macOS-1.4.313.1.app/Contents/MacOS/vulkansdk-macOS-1.4.313.1 --root ~/VulkanSDK/1.4.313.1 --accept-licenses --default-answer --confirm-command install com.lunarg.vulkan.core com.lunarg.vulkan.usr
+      - name: Compilar
+        run: |
+          export MAKEJ=$(getconf _NPROCESSORS_ONLN)
+          python3 mark0/livre/receita-livre.py ffmpeg/cppbuild.sh --lgpl
+          bash cppbuild.sh -platform ${{ matrix.plataforma }} -extension -gpl install ffmpeg
+          cd ffmpeg/cppbuild/${{ matrix.plataforma }}-gpl
+          mkdir ~/saida && cp -L lib/lib{avcodec,avdevice,avfilter,avformat,avutil,swresample,swscale}.*.dylib bin/ffmpeg bin/ffprobe ~/saida/
+      - name: Conferir
+        run: |
+          cd ~/saida
+          ./ffmpeg -hide_banner -L | head -1 | tee /dev/stderr | grep -q "Lesser General Public License"
+          ! ./ffmpeg -hide_banner -version | grep -- "--enable-gpl"
+          ./ffmpeg -hide_banner -decoders | grep -E "dav1d|h264|hevc|aac|vp8|vp9"
+          python3 "$GITHUB_WORKSPACE/mark0/conferir.py" ./ffmpeg "$GITHUB_WORKSPACE/mark0/amostras" h264-10bits.mp4
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ffmpeg-livre-lgpl-${{ matrix.plataforma }}
+          path: ~/saida
+          if-no-files-found: error
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21'}
+      - name: Abrir pelo Java
+        run: bash mark0/jar/conferir-jar.sh ${{ matrix.plataforma }} ~/saida mark0.2-livre-lgpl
+  linux-arm64:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar
+        run: sudo bash mark0/livre/compilar-linux.sh $HOME/saida --lgpl
+      - name: Conferir
+        run: |
+          sudo apt-get install -y -qq gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav > /dev/null
+          cd ~/saida
+          ! ./ffmpeg -hide_banner -version | grep -- "--enable-gpl"
+          ./ffmpeg -hide_banner -decoders | grep -E "dav1d|h264|hevc|aac|vp8|vp9"
+          # A amostra de 322x182 em H.265 trava o FFmpeg 4.4 do GStreamer do Ubuntu 22.04 (fora do nosso código).
+          python3 "$GITHUB_WORKSPACE/mark0/conferir.py" ./ffmpeg "$GITHUB_WORKSPACE/mark0/amostras" hevc.mp4 hevc.ts || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ffmpeg-livre-lgpl-linux-arm64
+          path: ~/saida
+          if-no-files-found: error
+  jar-linux-arm64:
+    needs: linux-arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21'}
+      - uses: actions/download-artifact@v4
+        with: {name: ffmpeg-livre-lgpl-linux-arm64, path: ~/libs}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav > /dev/null
+      - run: bash mark0/jar/conferir-jar.sh linux-arm64 ~/libs mark0.2-livre-lgpl
