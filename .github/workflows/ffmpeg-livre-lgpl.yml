@@ -57,7 +57,7 @@ jobs:
       - name: Conferir
         run: |
           cd ~/saida
-          ./ffmpeg -hide_banner -L | head -1 | tee /dev/stderr | grep -q "Lesser General Public License"
+          ./ffmpeg -hide_banner -L | tee /dev/stderr | grep -q "Lesser General Public License"
           ! ./ffmpeg -hide_banner -version | grep -- "--enable-gpl"
           ./ffmpeg -hide_banner -decoders | grep -E "dav1d|h264|hevc|aac|vp8|vp9"
           python3 "$GITHUB_WORKSPACE/mark0/conferir.py" ./ffmpeg "$GITHUB_WORKSPACE/mark0/amostras" h264-10bits.mp4

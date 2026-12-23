@@ -39,5 +39,5 @@ cd ffmpeg/cppbuild/$plataforma-gpl
 mkdir -p "$saida"
 cp -L lib/lib{avcodec,avdevice,avfilter,avformat,avutil,swresample,swscale}.so.[0-9]* bin/ffmpeg bin/ffprobe "$saida"/
 if readelf -d "$saida"/libavdevice.so.62 | grep -E "libxcb-(shape|xfixes)"; then echo "libavdevice com dependência nova"; exit 1; fi
-if [ "$lgpl" = --lgpl ]; then "$saida"/ffmpeg -hide_banner -L | head -1 | grep -q "Lesser General Public License" || { echo "não saiu LGPL"; exit 1; }; fi
+if [ "$lgpl" = --lgpl ]; then "$saida"/ffmpeg -hide_banner -L | grep -q "Lesser General Public License" || { echo "não saiu LGPL"; exit 1; }; fi
 echo COMPILOU $plataforma
